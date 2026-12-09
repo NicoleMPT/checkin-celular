@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
   <title>Check-in do Evento</title>
 
   <!-- Biblioteca para leitura de QR Code -->
@@ -25,10 +24,10 @@
     .container {
       max-width: 500px;
       margin: 0 auto;
-      background: white;
+      background: #fff;
       padding: 25px;
       border-radius: 18px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
     }
 
     h1 {
@@ -40,19 +39,19 @@
     .subtitulo {
       text-align: center;
       color: #666;
-      margin-bottom: 25px;
+      margin-bottom: 24px;
     }
 
     label {
       display: block;
-      margin-top: 15px;
+      margin-top: 14px;
       margin-bottom: 6px;
       font-weight: bold;
     }
 
     input {
       width: 100%;
-      padding: 14px;
+      padding: 13px 14px;
       border: 1px solid #ccc;
       border-radius: 10px;
       font-size: 16px;
@@ -60,32 +59,42 @@
 
     button {
       width: 100%;
-      padding: 15px;
-      margin-top: 18px;
+      padding: 14px;
+      margin-top: 16px;
       border: none;
       border-radius: 10px;
-      font-size: 17px;
+      font-size: 16px;
       font-weight: bold;
       cursor: pointer;
     }
 
     #btnCamera {
-      background: #333;
-      color: white;
+      background: #1f2937;
+      color: #fff;
+    }
+
+    #btnPararCamera {
+      background: #e5e7eb;
+      color: #111827;
+      display: none;
+      margin-top: 10px;
     }
 
     #reader {
       width: 100%;
-      margin-top: 20px;
+      margin-top: 18px;
+      border-radius: 12px;
+      overflow: hidden;
     }
 
     #resultado {
-      margin-top: 20px;
+      margin-top: 18px;
       padding: 15px;
       border-radius: 10px;
       text-align: center;
       font-weight: bold;
       display: none;
+      line-height: 1.4;
     }
 
     .sucesso {
@@ -98,691 +107,317 @@
       color: #a11a1a;
     }
 
-    .manual {
-      margin-top: 30px;
-      padding-top: 20px;
-      border-top: 1px solid #ddd;
-    }
-
-    .manual button {
-      background: #e9e9e9;
-      color: #222;
-    }
-
     .aguardando {
       background: #fff4cc;
       color: #765900;
     }
+
+    .manual {
+      margin-top: 26px;
+      padding-top: 20px;
+      border-top: 1px solid #e5e7eb;
+    }
+
+    .manual button {
+      background: #e5e7eb;
+      color: #111827;
+    }
   </style>
 </head>
-
 <body>
 
   <div class="container">
-
     <h1>📱 Check-in</h1>
-
     <div class="subtitulo">
       Faça o check-in dos participantes pelo QR Code
     </div>
 
-    <label for="operador">Nome do operador</label>
+    <label for="eventoId">ID do evento</label>
+    <input
+      type="text"
+      id="eventoId"
+      placeholder="Ex.: EVT-2026-001"
+      oninput="salvarSessao()"
+    >
 
+    <label for="operador">Nome do operador</label>
     <input
       type="text"
       id="operador"
       placeholder="Digite seu nome"
+      oninput="salvarSessao()"
     >
 
     <label for="pin">PIN do evento</label>
-
     <input
       type="password"
       id="pin"
       placeholder="Digite o PIN"
+      oninput="salvarSessao()"
     >
 
-    <button id="btnCamera" onclick="ativarCamera()">
+    <button id="btnCamera" type="button" onclick="ativarCamera()">
       📷 Ativar câmera
     </button>
 
-    <div id="reader"></div>
+    <button id="btnPararCamera" type="button" onclick="pararCamera()">
+      ⏹️ Pausar câmera
+    </button>
 
+    <div id="reader"></div>
     <div id="resultado"></div>
 
     <div class="manual">
-
-      <label for="codigoManual">
-        Ou digite o código manualmente
-      </label>
-
+      <label for="codigoManual">Ou digite o código manualmente</label>
       <input
         type="text"
         id="codigoManual"
         placeholder="Ex.: CHK-AB123CD456"
+        onkeydown="if(event.key === 'Enter') testarCodigoManual()"
       >
-
-      <button onclick="testarCodigoManual()">
+      <button type="button" onclick="testarCodigoManual()">
         Confirmar código
       </button>
-
     </div>
-
   </div>
 
-
   <script>
-
-    /*
-     * ENDEREÇO DO WEB APP DO APPS SCRIPT
-     */
     const URL_APPS_SCRIPT =
       "https://script.google.com/macros/s/AKfycbzUmfsUcAQDawhybTWKSSOye5FDvCYDaCY2uKbyL7eCFp6EzIsbVJCQ6lq3102YSqTQng/exec";
 
+    const TEMPO_PAUSA_FILA_MS = 2500;
 
     let leitor = null;
-
+    let cameraAtiva = false;
+    let processandoLeitura = false;
+    let ultimoCodigoLido = "";
+    let timestampUltimoCodigo = 0;
 
     /*
-     * Verifica se operador e PIN foram preenchidos.
+     * Preenche o ID do evento via URL (?evento=...) e restaura dados da sessão.
      */
-    function dadosPreenchidos() {
+    (function inicializarTela() {
+      const params = new URLSearchParams(window.location.search);
+      const eventoUrl = (params.get("evento") || "").trim();
 
-      const operador =
-        document.getElementById('operador').value.trim();
+      const eventoSalvo = sessionStorage.getItem("checkin_eventoId") || "";
+      const operadorSalvo = sessionStorage.getItem("checkin_operador") || "";
+      const pinSalvo = sessionStorage.getItem("checkin_pin") || "";
 
-      const pin =
-        document.getElementById('pin').value.trim();
+      document.getElementById("eventoId").value = eventoUrl || eventoSalvo;
+      document.getElementById("operador").value = operadorSalvo;
+      document.getElementById("pin").value = pinSalvo;
 
+      salvarSessao();
+    })();
+
+    function salvarSessao() {
+      sessionStorage.setItem("checkin_eventoId", document.getElementById("eventoId").value.trim());
+      sessionStorage.setItem("checkin_operador", document.getElementById("operador").value.trim());
+      sessionStorage.setItem("checkin_pin", document.getElementById("pin").value.trim());
+    }
+
+    function obterDadosCabecalho() {
+      const eventoId = document.getElementById("eventoId").value.trim();
+      const operador = document.getElementById("operador").value.trim();
+      const pin = document.getElementById("pin").value.trim();
+
+      if (!eventoId) {
+        mostrarResultado(false, "Informe o ID do evento.");
+        return null;
+      }
 
       if (!operador) {
-
-        mostrarResultado(
-          false,
-          'Digite o nome do operador.'
-        );
-
-        return false;
+        mostrarResultado(false, "Digite o nome do operador.");
+        return null;
       }
-
 
       if (!pin) {
-
-        mostrarResultado(
-          false,
-          'Digite o PIN do evento.'
-        );
-
-        return false;
+        mostrarResultado(false, "Digite o PIN do evento.");
+        return null;
       }
 
-
-      return true;
+      return { eventoId, operador, pin };
     }
 
-
-    /*
-     * Ativa a câmera.
-     */
-    function ativarCamera() {
-
-      if (!dadosPreenchidos()) {
+    async function ativarCamera() {
+      if (!obterDadosCabecalho()) {
         return;
       }
 
-
-      if (leitor) {
-
-        mostrarResultado(
-          false,
-          'A câmera já está ativa.'
-        );
-
+      if (cameraAtiva) {
+        mostrarResultado(false, "A câmera já está ativa.");
         return;
       }
-
-
-      leitor = new Html5Qrcode("reader");
-
-
-      leitor.start(
-
-        { facingMode: "environment" },
-
-        {
-          fps: 10,
-
-          qrbox: {
-            width: 250,
-            height: 250
-          }
-        },
-
-
-        codigo => {
-
-          console.log(
-            "QR LIDO:",
-            codigo
-          );
-
-
-          pararCamera();
-
-
-          enviarCheckin(codigo);
-
-        },
-
-
-        erro => {
-
-          // Erros normais de leitura são ignorados.
-
-        }
-
-      ).catch(erro => {
-
-        console.error(
-          "ERRO DA CÂMERA:",
-          erro
-        );
-
-
-        leitor = null;
-
-
-        mostrarResultado(
-          false,
-          "Não foi possível acessar a câmera: " + erro
-        );
-
-      });
-
-    }
-
-
-    /*
-     * Para a câmera.
-     */
-    function pararCamera() {
-
-      if (!leitor) {
-        return;
-      }
-
-
-      leitor.stop()
-
-        .then(() => {
-
-          leitor.clear();
-
-          leitor = null;
-
-        })
-
-        .catch(erro => {
-
-          console.error(
-            "Erro ao parar câmera:",
-            erro
-          );
-
-        });
-
-    }
-
-
-    /*
-     * Faz o check-in.
-     *
-     * O POST é enviado para o Apps Script
-     * através de um formulário invisível.
-     *
-     * Depois consultamos o resultado através
-     * de JSONP.
-     */
-    function enviarCheckin(codigo) {
-
-      const operador =
-        document
-          .getElementById('operador')
-          .value
-          .trim();
-
-
-      const pin =
-        document
-          .getElementById('pin')
-          .value
-          .trim();
-
-
-      if (!codigo) {
-
-        mostrarResultado(
-          false,
-          'QR Code não identificado.'
-        );
-
-        return;
-      }
-
-
-      const requestId =
-        'req_' +
-        Date.now() +
-        '_' +
-        Math.random()
-          .toString(36)
-          .substring(2, 10);
-
-
-      mostrarResultadoAguardando(
-        '⏳ Registrando check-in...'
-      );
-
-
-      /*
-       * Cria um iframe invisível para receber
-       * a resposta do POST sem sair da página.
-       */
-      const iframe =
-        document.createElement('iframe');
-
-
-      iframe.name =
-        'iframeCheckin_' + requestId;
-
-
-      iframe.style.display =
-        'none';
-
-
-      document.body.appendChild(
-        iframe
-      );
-
-
-      /*
-       * Cria o formulário.
-       */
-      const formulario =
-        document.createElement('form');
-
-
-      formulario.method =
-        'POST';
-
-
-      formulario.action =
-        URL_APPS_SCRIPT;
-
-
-      formulario.target =
-        iframe.name;
-
-
-      formulario.style.display =
-        'none';
-
-
-      adicionarCampo(
-        formulario,
-        'codigo',
-        codigo
-      );
-
-
-      adicionarCampo(
-        formulario,
-        'pin',
-        pin
-      );
-
-
-      adicionarCampo(
-        formulario,
-        'operador',
-        operador
-      );
-
-
-      adicionarCampo(
-        formulario,
-        'requestId',
-        requestId
-      );
-
-
-      document.body.appendChild(
-        formulario
-      );
-
-
-      /*
-       * Envia o check-in.
-       */
-      formulario.submit();
-
-
-      /*
-       * Começa a procurar o resultado.
-       */
-      consultarResultado(
-        requestId,
-        formulario,
-        iframe
-      );
-
-    }
-
-
-    /*
-     * Adiciona um campo ao formulário.
-     */
-    function adicionarCampo(
-      formulario,
-      nome,
-      valor
-    ) {
-
-      const campo =
-        document.createElement('input');
-
-
-      campo.type =
-        'hidden';
-
-
-      campo.name =
-        nome;
-
-
-      campo.value =
-        valor;
-
-
-      formulario.appendChild(
-        campo
-      );
-
-    }
-
-
-    /*
-     * Consulta o resultado do check-in.
-     */
-    function consultarResultado(
-      requestId,
-      formulario,
-      iframe
-    ) {
-
-      let tentativas = 0;
-
-      const limiteTentativas = 30;
-
-
-      const nomeCallback =
-        'receberResultado_' +
-        Date.now() +
-        '_' +
-        Math.random()
-          .toString(36)
-          .substring(2, 8);
-
-
-     window[nomeCallback] =
-  function(resultado) {
-
-    if (!resultado || !resultado.pronto) {
-
-      setTimeout(
-      consultar,
-      1000
-    );
-
-  return;
-}
-
-    limparConsulta(
-      formulario,
-      iframe,
-      nomeCallback
-    );
-
-
-    mostrarResultado(
-      resultado.sucesso,
-      resultado.mensagem
-    );
-
-  };
-
-      function consultar() {
-
-        tentativas++;
-
-
-        if (tentativas > limiteTentativas) {
-
-          limparConsulta(
-            formulario,
-            iframe,
-            nomeCallback
-          );
-
-
-          mostrarResultado(
-            false,
-            'O servidor demorou para responder. Verifique a conexão e tente novamente.'
-          );
-
-
-          return;
-        }
-
-
-        const script =
-          document.createElement('script');
-
-
-        script.src =
-          URL_APPS_SCRIPT +
-          '?acao=resultado' +
-          '&requestId=' +
-          encodeURIComponent(requestId) +
-          '&callback=' +
-          encodeURIComponent(nomeCallback) +
-          '&t=' +
-          Date.now();
-
-
-        script.onerror =
-          function() {
-
-            script.remove();
-
-            setTimeout(
-              consultar,
-              1000
-            );
-
-          };
-
-
-        document.body.appendChild(
-          script
-        );
-
-
-        setTimeout(
-          function() {
-
-            if (script.parentNode) {
-              script.remove();
-            }
-
-          },
-          2000
-        );
-
-      }
-
-
-      /*
-       * Dá um pequeno intervalo para o POST
-       * chegar ao Apps Script.
-       */
-      setTimeout(
-        consultar,
-        800
-      );
-
-    }
-
-
-    /*
-     * Limpa elementos temporários.
-     */
-    function limparConsulta(
-      formulario,
-      iframe,
-      nomeCallback
-    ) {
-
-      if (
-        formulario &&
-        formulario.parentNode
-      ) {
-
-        formulario.remove();
-
-      }
-
-
-      if (
-        iframe &&
-        iframe.parentNode
-      ) {
-
-        iframe.remove();
-
-      }
-
 
       try {
+        if (!leitor) {
+          leitor = new Html5Qrcode("reader");
+        }
 
-        delete window[
-          nomeCallback
-        ];
-
-      } catch (erro) {
-
-        console.error(
-          erro
+        await leitor.start(
+          { facingMode: "environment" },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 }
+          },
+          aoLerQrCode,
+          () => {}
         );
 
+        cameraAtiva = true;
+        processandoLeitura = false;
+        document.getElementById("btnCamera").style.display = "none";
+        document.getElementById("btnPararCamera").style.display = "block";
+      } catch (erro) {
+        console.error("ERRO DA CÂMERA:", erro);
+        cameraAtiva = false;
+        mostrarResultado(false, "Não foi possível acessar a câmera: " + erro);
       }
-
     }
 
+    async function pararCamera() {
+      document.getElementById("btnCamera").style.display = "block";
+      document.getElementById("btnPararCamera").style.display = "none";
 
-    /*
-     * Check-in manual.
-     */
-    function testarCodigoManual() {
-
-      if (!dadosPreenchidos()) {
+      if (!leitor || !cameraAtiva) {
+        cameraAtiva = false;
         return;
       }
 
+      try {
+        await leitor.stop();
+        await leitor.clear();
+      } catch (erro) {
+        console.error("Erro ao parar câmera:", erro);
+      } finally {
+        cameraAtiva = false;
+        processandoLeitura = false;
+      }
+    }
 
-      const codigo =
-        document
-          .getElementById('codigoManual')
-          .value
-          .trim();
+    async function aoLerQrCode(codigoBruto) {
+      const codigo = (codigoBruto || "").trim();
+      const agora = Date.now();
 
+      if (!codigo || processandoLeitura) {
+        return;
+      }
 
-      if (!codigo) {
+      // Evita leitura dupla acidental do mesmo QR em menos de 3 segundos
+      if (codigo === ultimoCodigoLido && (agora - timestampUltimoCodigo) < 3000) {
+        return;
+      }
 
+      processandoLeitura = true;
+      ultimoCodigoLido = codigo;
+      timestampUltimoCodigo = agora;
+
+      try {
+        if (leitor && cameraAtiva) {
+          leitor.pause(true);
+        }
+      } catch (e) {
+        console.warn("Pause não suportado neste estado, seguindo:", e);
+      }
+
+      await enviarCheckin(codigo, "QR_CODE");
+
+      setTimeout(() => {
+        processandoLeitura = false;
+        try {
+          if (leitor && cameraAtiva) {
+            leitor.resume();
+          }
+        } catch (e) {
+          console.warn("Erro ao retomar câmera:", e);
+        }
+      }, TEMPO_PAUSA_FILA_MS);
+    }
+
+    async function enviarCheckin(codigo, origem) {
+      const cabecalho = obterDadosCabecalho();
+      if (!cabecalho) {
+        return;
+      }
+
+      const codigoLimpo = (codigo || "").trim();
+      if (!codigoLimpo) {
+        mostrarResultado(false, "Código não identificado.");
+        return;
+      }
+
+      const payload = {
+        acao: "registrarCheckin",
+        eventoId: cabecalho.eventoId,
+        codigo: codigoLimpo,
+        pin: cabecalho.pin,
+        operador: cabecalho.operador,
+        origem: origem || "QR_CODE",
+        timestampCliente: new Date().toISOString()
+      };
+
+      mostrarResultadoAguardando("⏳ Registrando check-in...");
+
+      try {
+        const resposta = await fetch(URL_APPS_SCRIPT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain;charset=utf-8"
+          },
+          body: JSON.stringify(payload)
+        });
+
+        const dados = await resposta.json();
+
+        if (dados && typeof dados.sucesso === "boolean") {
+          mostrarResultado(
+            dados.sucesso,
+            dados.mensagem || (dados.sucesso ? "Check-in confirmado!" : "Falha no check-in.")
+          );
+        } else {
+          mostrarResultado(false, "Resposta inesperada do servidor.");
+        }
+      } catch (erro) {
+        console.error("ERRO NO FETCH:", erro);
         mostrarResultado(
           false,
-          'Digite um código.'
+          "Falha de comunicação com o servidor. Verifique a conexão e tente novamente."
         );
+      }
+    }
 
+    async function testarCodigoManual() {
+      if (!obterDadosCabecalho()) {
         return;
       }
 
+      const inputManual = document.getElementById("codigoManual");
+      const codigo = inputManual.value.trim();
 
-      enviarCheckin(
-        codigo
-      );
+      if (!codigo) {
+        mostrarResultado(false, "Digite um código.");
+        return;
+      }
 
+      await enviarCheckin(codigo, "MANUAL");
+      inputManual.value = "";
+      inputManual.focus();
     }
 
-
-    /*
-     * Mostra resultado normal.
-     */
-    function mostrarResultado(
-      sucesso,
-      mensagem
-    ) {
-
-      const elemento =
-        document.getElementById(
-          'resultado'
-        );
-
-
-      elemento.style.display =
-        "block";
-
-
-      elemento.className =
-        sucesso
-          ? "sucesso"
-          : "erro";
-
-
-      elemento.textContent =
-        mensagem;
-
+    function mostrarResultado(sucesso, mensagem) {
+      const elemento = document.getElementById("resultado");
+      elemento.style.display = "block";
+      elemento.className = sucesso ? "sucesso" : "erro";
+      elemento.textContent = mensagem;
     }
 
-
-    /*
-     * Mostra mensagem enquanto
-     * aguardamos o Apps Script.
-     */
-    function mostrarResultadoAguardando(
-      mensagem
-    ) {
-
-      const elemento =
-        document.getElementById(
-          'resultado'
-        );
-
-
-      elemento.style.display =
-        "block";
-
-
-      elemento.className =
-        "aguardando";
-
-
-      elemento.textContent =
-        mensagem;
-
+    function mostrarResultadoAguardando(mensagem) {
+      const elemento = document.getElementById("resultado");
+      elemento.style.display = "block";
+      elemento.className = "aguardando";
+      elemento.textContent = mensagem;
     }
-
   </script>
-
 </body>
 </html>
